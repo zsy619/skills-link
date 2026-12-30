@@ -2,6 +2,14 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Added
+- `skills-link add`: multi-select skills with checkbox (space select, `a` toggle all)
+- `skills-link add`: `-a, --all` to install every skill in the repo without prompting; `-s` now accepts repeated flags or comma-separated names
+- `skills-link add`: writes `.skills-link.json` (repo URL, repo path, commit, timestamps) into each installed skill root
+- `skills-link update [skills...]`: update installed skills from their recorded source repos (`--all`, `--check`)
+
 ## [1.0.0] - 2026-04-14
 
 ### 🎉 Major Release

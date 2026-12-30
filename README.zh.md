@@ -60,6 +60,7 @@ skills-link
 |------|------|
 | `skills-link` | 主命令 — 同步 skills 到所有应用 |
 | `skills-link add <repo>` | 从 GitHub 安装 skill |
+| `skills-link update [skills...]` | 根据来源仓库更新已安装的 skills |
 | `skills-link list` | 列出本地 skills |
 | `skills-link sync` | 推送变更到 GitHub |
 | `skills-link app` | 管理启用的应用 |
@@ -68,11 +69,29 @@ skills-link
 ### 从 GitHub 安装 skill
 
 ```bash
-# 从仓库安装（选择其中一个）
+# 从仓库多选安装（空格选择，a 全选/取消）
 skills-link add vercel-labs/agent-skills
 
-# 安装指定的 skill
+# 安装仓库中的全部 skill，不询问
+skills-link add vercel-labs/agent-skills --all
+
+# 安装指定的 skill（可重复 -s 或用逗号分隔）
 skills-link add vercel-labs/agent-skills -s web-design-guidelines
+skills-link add vercel-labs/agent-skills -s web-design-guidelines,react-best-practices
+```
+
+### 来源记录与定期更新
+
+`skills-link add` 会在每个已安装 skill 根目录写入 `.skills-link.json`，记录来源仓库地址、仓库内路径、commit 与时间，之后可随时从来源仓库更新：
+
+```bash
+skills-link update                  # 交互多选要更新的 skill（默认全选）
+skills-link update --all            # 更新所有已记录来源的 skill
+skills-link update --check          # 仅检查是否有更新
+skills-link update brainstorming    # 更新指定的 skill
+
+# 定期更新：可添加到 crontab（例如每天 09:00）
+0 9 * * * cd /your/working/dir && skills-link update --all
 ```
 
 ---

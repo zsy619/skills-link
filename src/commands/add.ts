@@ -6,8 +6,9 @@
  * 2. shorthand: user/repo
  *
  * 使用方式：
- *   skills-link add user/repo                    # 列出所有 skill 供选择
- *   skills-link add user/repo -s my-skill       # 直接安装指定的 skill
+ *   skills-link add user/repo                    # 多选要安装的 skill（空格选择，a 全选）
+ *   skills-link add user/repo -a                 # 安装仓库中的全部 skill
+ *   skills-link add user/repo -s my-skill        # 直接安装指定的 skill（可重复传入或用逗号分隔）
  */
 
 import fs from 'fs'
@@ -17,12 +18,16 @@ import { simpleGit } from 'simple-git'
 import inquirer from 'inquirer'
 import { logger } from '../core/logger.js'
 import { readConfig } from '../core/config.js'
-import { listSkills } from '../core/scanner.js'
 import { t } from '../core/i18n.js'
+import { readSkillMetadata, writeSkillMetadata } from '../core/skill-meta.js'
 
 export interface AddOptions {
-  skill?: string  // 指定要安装的 skill 名称
+  skill?: string | string[]  // 指定要安装的 skill 名称（可重复传入或用逗号分隔）
+  all?: boolean              // 安装仓库中的全部 skill，跳过选择
 }
+
+/** 扫描时忽略的目录 */
+const IGNORED_DIRS = new Set(['.git', 'node_modules'])
 
 export async function runAdd(args: string[], options: AddOptions = {}) {
   const config = readConfig()
@@ -46,8 +51,7 @@ export async function runAdd(args: string[], options: AddOptions = {}) {
     return
   }
 
-  const input = args[0]
-  const repoUrl = parseRepoUrl(input)
+  const repoUrl = parseRepoUrl(args[0])
 
   if (!repoUrl) {
     logger.error(t('add.invalidUrl'))
@@ -64,91 +68,153 @@ export async function runAdd(args: string[], options: AddOptions = {}) {
     const git = simpleGit()
     await git.clone(repoUrl, tempDir, ['--depth', '1'])
 
+    // 读取仓库当前 commit，用于记录元数据
+    let headCommit: string | null = null
+    try {
+      headCommit = (await simpleGit(tempDir).revparse(['HEAD'])).trim() || null
+    } catch {
+      headCommit = null
+    }
+
     // 查找 SKILL.md 文件
     const skillDirs = await findSkillDirs(tempDir)
 
     if (skillDirs.length === 0) {
       logger.error(t('add.noSkillFound'))
-      fs.rmSync(tempDir, { recursive: true, force: true })
       return
     }
 
-    // 确定要安装的 skill
-    let targetDir: string
-    let skillName: string
+    // 1. 确定要安装的 skill
+    const targets = await resolveTargets(skillDirs, tempDir, options)
 
-    // 如果指定了 --skill 参数，直接使用
-    if (options.skill) {
-      const found = skillDirs.find((dir) => {
-        const name = path.basename(dir)
-        return name === options.skill
-      })
+    // null 表示解析失败（已输出错误信息）
+    if (targets === null) {
+      return
+    }
 
-      if (!found) {
-        logger.error(t('add.skillNotFound', { name: options.skill }))
-        logger.log(t('add.availableSkills'))
-        for (const dir of skillDirs) {
-          logger.log(`  - ${path.basename(dir)}`)
-        }
-        fs.rmSync(tempDir, { recursive: true, force: true })
-        return
+    if (targets.length === 0) {
+      logger.warn(t('add.noSkillSelected'))
+      return
+    }
+
+    // 2. 处理与 master 目录中已有 skill 的冲突（一次性询问，不逐个确认）
+    const conflicts = targets.filter((dir) =>
+      fs.existsSync(path.join(masterDir, path.basename(dir))),
+    )
+
+    let overwrite = false
+    if (conflicts.length > 0) {
+      logger.newline()
+      logger.warn(t('add.conflictsFound', { count: conflicts.length }))
+      for (const dir of conflicts) {
+        logger.log(`  - ${path.basename(dir)}`)
       }
 
-      targetDir = found
-      skillName = options.skill
-    } else if (skillDirs.length === 1) {
-      // 只有一个，直接使用
-      targetDir = skillDirs[0]
-      skillName = path.basename(targetDir)
-    } else {
-      // 多个 skill，让用户选择
-      const choices = skillDirs.map((dir) => {
-        const name = path.basename(dir)
-        return { name, value: dir }
-      })
-      const { selected } = await inquirer.prompt([
+      const { action } = await inquirer.prompt([
         {
           type: 'list',
-          name: 'selected',
-          message: t('add.selectSkill'),
-          choices,
+          name: 'action',
+          message: t('add.conflictPrompt'),
+          choices: [
+            { name: t('add.skipExisting'), value: 'skip' },
+            { name: t('add.overwriteAll'), value: 'overwrite' },
+            { name: t('common.cancel'), value: 'cancel' },
+          ],
+          default: 'skip',
         },
       ])
-      targetDir = selected
-      skillName = path.basename(targetDir)
+
+      if (action === 'cancel') {
+        logger.info(t('common.cancelled'))
+        return
+      }
+
+      overwrite = action === 'overwrite'
     }
 
-    // 检查是否已存在
-    const existingSkills = listSkills(masterDir)
-    const exists = existingSkills.some((s) => s.name === skillName)
+    // 3. 批量安装
+    logger.newline()
+    logger.info(t('add.installing', { count: targets.length }))
 
-    if (exists) {
-      logger.warn(t('add.skillExists', { name: skillName }))
-      const { overwrite } = await inquirer.prompt([
-        {
-          type: 'confirm',
-          name: 'overwrite',
-          message: t('add.overwritePrompt'),
-          default: false,
-        },
-      ])
-      if (!overwrite) {
-        logger.info(t('common.cancelled'))
-        fs.rmSync(tempDir, { recursive: true, force: true })
-        return
+    let installedCount = 0
+    let skippedCount = 0
+    let failedCount = 0
+    const handledNames = new Set<string>()
+
+    for (const dir of targets) {
+      const name = path.basename(dir)
+
+      // 仓库内同名 skill 只安装第一个
+      if (handledNames.has(name)) {
+        logger.warn(t('add.duplicateSkipped', { name }))
+        skippedCount++
+        continue
+      }
+      handledNames.add(name)
+
+      const destDir = path.join(masterDir, name)
+
+      let existingInstalledAt: string | undefined
+
+      if (fs.existsSync(destDir)) {
+        if (!overwrite) {
+          logger.info(t('add.skipped', { name }))
+          skippedCount++
+          continue
+        }
+
+        existingInstalledAt = readSkillMetadata(destDir)?.installedAt
+
+        try {
+          fs.rmSync(destDir, { recursive: true, force: true })
+        } catch (error) {
+          logger.error(
+            t('add.installFailed', { name, error: (error as Error).message }),
+          )
+          failedCount++
+          continue
+        }
+      }
+
+      try {
+        // 复制到 masterDir（使用 copy 避免跨设备问题）
+        copyDirRecursive(dir, destDir)
+
+        // 在 skill 根目录记录来源仓库信息，便于后续 skills-link update
+        const now = new Date().toISOString()
+        writeSkillMetadata(destDir, {
+          repo: repoUrl,
+          path: path.relative(tempDir, dir).replace(/\\/g, '/') || '.',
+          installedAt: existingInstalledAt || now,
+          updatedAt: now,
+          commit: headCommit || undefined,
+        })
+
+        logger.success(t('add.installed', { name }))
+        installedCount++
+      } catch (error) {
+        logger.error(
+          t('add.installFailed', { name, error: (error as Error).message }),
+        )
+        failedCount++
       }
     }
 
-    // 复制到 masterDir（使用 copy 避免跨设备问题）
-    const destDir = path.join(masterDir, skillName)
-    if (fs.existsSync(destDir)) {
-      fs.rmSync(destDir, { recursive: true, force: true })
+    // 4. 结果汇总
+    logger.newline()
+    if (installedCount > 0) {
+      logger.success(t('add.installedCount', { count: installedCount }))
     }
-    copyDirRecursive(targetDir, destDir)
+    if (skippedCount > 0) {
+      logger.info(t('add.skippedCount', { count: skippedCount }))
+    }
+    if (failedCount > 0) {
+      logger.error(t('add.failedCount', { count: failedCount }))
+    }
 
-    logger.success(t('add.installed', { name: skillName }))
-
-    logger.success(t('add.done'))
+    if (failedCount === 0) {
+      logger.success(t('add.done'))
+    }
   } finally {
     // 确保清理临时目录
     if (fs.existsSync(tempDir)) {
@@ -158,15 +224,115 @@ export async function runAdd(args: string[], options: AddOptions = {}) {
 }
 
 /**
+ * 解析要安装的 skill 列表
+ * - 指定了 -s/--skill：按名称精确匹配（可多个）
+ * - 指定了 -a/--all 或仓库只有一个 skill：全部安装
+ * - 否则：checkbox 多选
+ *
+ * 返回 null 表示解析失败（错误信息已输出）
+ */
+async function resolveTargets(
+  skillDirs: string[],
+  repoRoot: string,
+  options: AddOptions,
+): Promise<string[] | null> {
+  const requested = normalizeSkillNames(options.skill)
+
+  if (requested.length > 0) {
+    const targets: string[] = []
+    const missing: string[] = []
+
+    for (const name of requested) {
+      const matches = skillDirs.filter((dir) => path.basename(dir) === name)
+
+      if (matches.length === 0) {
+        missing.push(name)
+        continue
+      }
+
+      if (matches.length > 1) {
+        logger.warn(
+          t('add.duplicateName', {
+            name,
+            path: path.relative(repoRoot, matches[0]),
+          }),
+        )
+      }
+
+      targets.push(matches[0])
+    }
+
+    if (missing.length > 0) {
+      logger.error(t('add.skillNotFound', { name: missing.join(', ') }))
+      logger.log(t('add.availableSkills'))
+      for (const dir of skillDirs) {
+        logger.log(`  - ${path.basename(dir)}`)
+      }
+      return null
+    }
+
+    return targets
+  }
+
+  if (options.all || skillDirs.length === 1) {
+    return [...skillDirs]
+  }
+
+  // 多选：同名 skill 附带相对路径以便区分
+  const nameCount = new Map<string, number>()
+  for (const dir of skillDirs) {
+    const name = path.basename(dir)
+    nameCount.set(name, (nameCount.get(name) || 0) + 1)
+  }
+
+  logger.log(t('add.skillsFoundInRepo', { count: skillDirs.length }))
+
+  const { selected } = await inquirer.prompt<{ selected: string[] }>([
+    {
+      type: 'checkbox',
+      name: 'selected',
+      message: t('add.selectSkills'),
+      pageSize: 15,
+      choices: skillDirs.map((dir) => {
+        const name = path.basename(dir)
+        const duplicated = (nameCount.get(name) || 0) > 1
+        const label = duplicated
+          ? `${name} (${path.relative(repoRoot, dir)})`
+          : name
+        return { name: label, value: dir }
+      }),
+      validate: (answer: string[]) =>
+        answer.length > 0 ? true : t('add.noSkillSelected'),
+    },
+  ])
+
+  return selected || []
+}
+
+/**
+ * 规范化 -s/--skill 参数：支持数组、重复传入与逗号分隔
+ */
+export function normalizeSkillNames(skill?: string | string[]): string[] {
+  if (!skill) return []
+
+  const list = Array.isArray(skill) ? skill : [skill]
+
+  return list
+    .flatMap((item) => String(item).split(','))
+    .map((item) => item.trim())
+    .filter(Boolean)
+}
+
+/**
  * 解析输入为 Git URL
  */
-function parseRepoUrl(input: string): string | null {
+export function parseRepoUrl(input: string): string | null {
   // HTTPS/HTTP URL
   if (input.startsWith('https://') || input.startsWith('http://')) {
     try {
       const url = new URL(input)
       if (url.hostname === 'github.com') {
-        let normalized = input.replace(/\.git$/, '').replace(/\/+$/, '')
+        const normalized = input.replace(/\.git$/, '').replace(/\/+$/, '')
         return normalized
       }
     } catch {
@@ -195,7 +361,7 @@ function parseRepoUrl(input: string): string | null {
 /**
  * 递归复制目录
  */
-function copyDirRecursive(src: string, dest: string): void {
+export function copyDirRecursive(src: string, dest: string): void {
   fs.mkdirSync(dest, { recursive: true })
   const entries = fs.readdirSync(src, { withFileTypes: true })
 
@@ -214,7 +380,7 @@ function copyDirRecursive(src: string, dest: string): void {
 /**
  * 递归查找包含 SKILL.md 的目录
  */
-async function findSkillDirs(dir: string): Promise<string[]> {
+export async function findSkillDirs(dir: string): Promise<string[]> {
   const results: string[] = []
   const entries = fs.readdirSync(dir, { withFileTypes: true })
 
@@ -222,6 +388,10 @@ async function findSkillDirs(dir: string): Promise<string[]> {
     const fullPath = path.join(dir, entry.name)
 
     if (entry.isDirectory()) {
+      if (IGNORED_DIRS.has(entry.name)) {
+        continue
+      }
+
       // 检查是否包含 SKILL.md
       const skillFile = path.join(fullPath, 'SKILL.md')
       if (fs.existsSync(skillFile)) {

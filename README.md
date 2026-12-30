@@ -62,6 +62,7 @@ Run it again anytime to sync changes and check health.
 |---------|-------------|
 | `skills-link` | Main command — sync skills to all apps |
 | `skills-link add <repo>` | Install skill from GitHub |
+| `skills-link update [skills...]` | Update installed skills from their source repos |
 | `skills-link list` | List local skills |
 | `skills-link sync` | Push changes to GitHub |
 | `skills-link app` | Manage enabled apps |
@@ -70,11 +71,29 @@ Run it again anytime to sync changes and check health.
 ### Install skill from GitHub
 
 ```bash
-# Install all skills from a repo (choose one)
+# Pick multiple skills from a repo (space to select, a to toggle all)
 skills-link add vercel-labs/agent-skills
 
-# Install specific skill
+# Install every skill in the repo, no prompt
+skills-link add vercel-labs/agent-skills --all
+
+# Install specific skills (repeat -s or use commas)
 skills-link add vercel-labs/agent-skills -s web-design-guidelines
+skills-link add vercel-labs/agent-skills -s web-design-guidelines,react-best-practices
+```
+
+### Source metadata & updating skills
+
+`skills-link add` writes `.skills-link.json` inside each installed skill directory — recording the source repo URL, path inside the repo, commit and timestamps. Later you can update from those repos:
+
+```bash
+skills-link update                  # pick skills interactively (all checked by default)
+skills-link update --all            # update all tracked skills
+skills-link update --check          # only check for available updates
+skills-link update brainstorming    # update specific skills
+
+# Periodic updates: add to cron (e.g. daily at 09:00)
+0 9 * * * cd /your/working/dir && skills-link update --all
 ```
 
 ---

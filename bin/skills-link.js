@@ -10,6 +10,7 @@ import { runStart } from '../dist/commands/start.js'
 import { runReset } from '../dist/commands/reset.js'
 import { runRemove } from '../dist/commands/remove.js'
 import { runAdd } from '../dist/commands/add.js'
+import { runUpdate } from '../dist/commands/update.js'
 import { initI18n, getLocalePriority, t } from '../dist/core/i18n.js'
 import { readConfig } from '../dist/core/config.js'
 
@@ -98,8 +99,21 @@ program
   .command('add')
   .description(t('cli.commands.add'))
   .argument('<repo>', 'GitHub repo (user/repo or URL)')
-  .option('-s, --skill <name>', 'Specific skill to install')
+  .option(
+    '-s, --skill <name>',
+    'Specific skill to install (repeatable or comma-separated)',
+    (value, previous) => (previous ? [].concat(previous, value) : [value]),
+  )
+  .option('-a, --all', 'Install all skills in the repo')
   .action((repo, options) => runAdd([repo], options))
+
+program
+  .command('update')
+  .description(t('cli.commands.update'))
+  .argument('[skills...]', 'Skill names to update (optional)')
+  .option('-a, --all', t('update.allOption'))
+  .option('-c, --check', t('update.checkOption'))
+  .action((skills, options) => runUpdate(skills, options))
 
 if (process.argv.length === 2) {
   runStart()
