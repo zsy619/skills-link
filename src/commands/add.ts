@@ -20,6 +20,7 @@ import { logger } from '../core/logger.js'
 import { readConfig } from '../core/config.js'
 import { t } from '../core/i18n.js'
 import { readSkillMetadata, writeSkillMetadata } from '../core/skill-meta.js'
+import { getSkillDisplayName } from '../core/utils.js'
 
 export interface AddOptions {
   skill?: string | string[]  // 指定要安装的 skill 名称（可重复传入或用逗号分隔）
@@ -107,7 +108,7 @@ export async function runAdd(args: string[], options: AddOptions = {}) {
       logger.newline()
       logger.warn(t('add.conflictsFound', { count: conflicts.length }))
       for (const dir of conflicts) {
-        logger.log(`  - ${path.basename(dir)}`)
+        logger.log(`  - ${getSkillDisplayName(dir)}`)
       }
 
       const { action } = await inquirer.prompt([
@@ -142,23 +143,24 @@ export async function runAdd(args: string[], options: AddOptions = {}) {
     const handledNames = new Set<string>()
 
     for (const dir of targets) {
-      const name = path.basename(dir)
+      const folderName = path.basename(dir)
+      const displayName = getSkillDisplayName(dir)
 
       // 仓库内同名 skill 只安装第一个
-      if (handledNames.has(name)) {
-        logger.warn(t('add.duplicateSkipped', { name }))
+      if (handledNames.has(folderName)) {
+        logger.warn(t('add.duplicateSkipped', { name: displayName }))
         skippedCount++
         continue
       }
-      handledNames.add(name)
+      handledNames.add(folderName)
 
-      const destDir = path.join(masterDir, name)
+      const destDir = path.join(masterDir, folderName)
 
       let existingInstalledAt: string | undefined
 
       if (fs.existsSync(destDir)) {
         if (!overwrite) {
-          logger.info(t('add.skipped', { name }))
+          logger.info(t('add.skipped', { name: displayName }))
           skippedCount++
           continue
         }
@@ -169,7 +171,7 @@ export async function runAdd(args: string[], options: AddOptions = {}) {
           fs.rmSync(destDir, { recursive: true, force: true })
         } catch (error) {
           logger.error(
-            t('add.installFailed', { name, error: (error as Error).message }),
+            t('add.installFailed', { name: displayName, error: (error as Error).message }),
           )
           failedCount++
           continue
@@ -190,11 +192,11 @@ export async function runAdd(args: string[], options: AddOptions = {}) {
           commit: headCommit || undefined,
         })
 
-        logger.success(t('add.installed', { name }))
+        logger.success(t('add.installed', { name: displayName }))
         installedCount++
       } catch (error) {
         logger.error(
-          t('add.installFailed', { name, error: (error as Error).message }),
+          t('add.installFailed', { name: displayName, error: (error as Error).message }),
         )
         failedCount++
       }
@@ -243,7 +245,9 @@ async function resolveTargets(
     const missing: string[] = []
 
     for (const name of requested) {
-      const matches = skillDirs.filter((dir) => path.basename(dir) === name)
+      const matches = skillDirs.filter(
+        (dir) => getSkillDisplayName(dir) === name || path.basename(dir) === name,
+      )
 
       if (matches.length === 0) {
         missing.push(name)
@@ -266,7 +270,7 @@ async function resolveTargets(
       logger.error(t('add.skillNotFound', { name: missing.join(', ') }))
       logger.log(t('add.availableSkills'))
       for (const dir of skillDirs) {
-        logger.log(`  - ${path.basename(dir)}`)
+        logger.log(`  - ${getSkillDisplayName(dir)}`)
       }
       return null
     }
@@ -281,7 +285,7 @@ async function resolveTargets(
   // 多选：同名 skill 附带相对路径以便区分
   const nameCount = new Map<string, number>()
   for (const dir of skillDirs) {
-    const name = path.basename(dir)
+    const name = getSkillDisplayName(dir)
     nameCount.set(name, (nameCount.get(name) || 0) + 1)
   }
 
@@ -294,7 +298,7 @@ async function resolveTargets(
       message: t('add.selectSkills'),
       pageSize: 15,
       choices: skillDirs.map((dir) => {
-        const name = path.basename(dir)
+        const name = getSkillDisplayName(dir)
         const duplicated = (nameCount.get(name) || 0) > 1
         const label = duplicated
           ? `${name} (${path.relative(repoRoot, dir)})`

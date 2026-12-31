@@ -4,7 +4,69 @@
 
 import fs from 'fs'
 import path from 'path'
+import yaml from 'js-yaml'
 import type { SkillInfo } from './scanner.js'
+
+/**
+ * 从 SKILL.md 内容中提取 YAML frontmatter 文本
+ * 文件必须以 `---` 开头，以下一个 `---` 或 `...` 结束
+ */
+export function extractFrontmatter(content: string): string | null {
+  const text = content.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n')
+  const lines = text.split('\n')
+
+  if (lines.length === 0 || lines[0].trim() !== '---') {
+    return null
+  }
+
+  for (let i = 1; i < lines.length; i++) {
+    const line = lines[i].trim()
+    if (line === '---' || line === '...') {
+      return lines.slice(1, i).join('\n')
+    }
+  }
+
+  return null
+}
+
+/**
+ * 读取 SKILL.md frontmatter 中的 name 属性
+ * 文件不存在、无 frontmatter、解析失败或 name 为空时返回 null
+ */
+export function readSkillFrontmatterName(skillDir: string): string | null {
+  try {
+    if (!fs.existsSync(skillDir)) return null
+
+    const entries = fs.readdirSync(skillDir, { withFileTypes: true })
+    const skillEntry = entries.find(
+      (entry) => entry.isFile() && entry.name.toLowerCase() === 'skill.md',
+    )
+    if (!skillEntry) return null
+
+    const content = fs.readFileSync(path.join(skillDir, skillEntry.name), 'utf-8')
+    const frontmatter = extractFrontmatter(content)
+    if (!frontmatter) return null
+
+    const data = yaml.load(frontmatter)
+    if (data && typeof data === 'object' && !Array.isArray(data)) {
+      const name = (data as Record<string, unknown>).name
+      if (typeof name === 'string' && name.trim()) {
+        return name.trim()
+      }
+    }
+
+    return null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * 获取展示用 skill 名称：优先 SKILL.md 的 name 属性，否则使用文件夹名称
+ */
+export function getSkillDisplayName(skillDir: string): string {
+  return readSkillFrontmatterName(skillDir) || path.basename(skillDir)
+}
 
 /**
  * 获取 skill 的最后修改时间
@@ -47,6 +109,9 @@ export function groupAndDedupSkills(skills: SkillInfo[]): SkillInfo[] {
 }
 
 export default {
+  extractFrontmatter,
+  readSkillFrontmatterName,
+  getSkillDisplayName,
   getSkillModTime,
   groupAndDedupSkills,
 }

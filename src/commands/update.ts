@@ -27,6 +27,7 @@ import {
 } from '../core/skill-meta.js'
 import { findSkillDirs, copyDirRecursive } from './add.js'
 import { t } from '../core/i18n.js'
+import { getSkillDisplayName } from '../core/utils.js'
 
 export interface UpdateOptions {
   all?: boolean    // 更新全部已记录来源的 skill
@@ -76,7 +77,11 @@ export function resolveRemoteSkillDir(
 
   const candidates = repoSkillDirs ?? []
   const matched = candidates
-    .filter((dir) => path.basename(dir) === skillName)
+    .filter(
+      (dir) =>
+        path.basename(dir) === skillName ||
+        getSkillDisplayName(dir) === skillName,
+    )
     .sort((a, b) => a.length - b.length)[0]
 
   if (matched) {
@@ -126,8 +131,10 @@ export async function runUpdate(skillArgs: string[] = [], options: UpdateOptions
 
   if (skillArgs.length > 0) {
     const requested = normalizeNames(skillArgs)
+    const matches = (skill: InstalledSkill, name: string) =>
+      skill.name === name || getSkillDisplayName(skill.dir) === name
     const missing = requested.filter(
-      (name) => !tracked.some((s) => s.name === name),
+      (name) => !tracked.some((s) => matches(s, name)),
     )
 
     if (missing.length > 0) {
@@ -135,7 +142,7 @@ export async function runUpdate(skillArgs: string[] = [], options: UpdateOptions
       return
     }
 
-    selected = tracked.filter((s) => requested.includes(s.name))
+    selected = tracked.filter((s) => requested.some((name) => matches(s, name)))
   } else if (options.all) {
     selected = tracked
   } else {
@@ -146,7 +153,7 @@ export async function runUpdate(skillArgs: string[] = [], options: UpdateOptions
         message: t('update.selectSkills'),
         pageSize: 15,
         choices: tracked.map((skill) => ({
-          name: `${skill.name.padEnd(24)} ${skill.metadata.repo}`,
+          name: `${getSkillDisplayName(skill.dir).padEnd(24)} ${skill.metadata.repo}`,
           value: skill,
           checked: true,
         })),
@@ -192,6 +199,7 @@ export async function runUpdate(skillArgs: string[] = [], options: UpdateOptions
       const repoSkillDirs = await findSkillDirs(tempDir)
 
       for (const skill of skills) {
+        const displayName = getSkillDisplayName(skill.dir)
         try {
           const resolved = resolveRemoteSkillDir(
             tempDir,
@@ -203,7 +211,7 @@ export async function runUpdate(skillArgs: string[] = [], options: UpdateOptions
           if (!resolved) {
             failedCount++
             logger.error(
-              t('update.skillMissingInRepo', { name: skill.name, repo }),
+              t('update.skillMissingInRepo', { name: displayName, repo }),
             )
             continue
           }
@@ -219,7 +227,7 @@ export async function runUpdate(skillArgs: string[] = [], options: UpdateOptions
 
           if (sameContent) {
             upToDateCount++
-            logger.info(t('update.upToDate', { name: skill.name }))
+            logger.info(t('update.upToDate', { name: displayName }))
             continue
           }
 
@@ -232,7 +240,7 @@ export async function runUpdate(skillArgs: string[] = [], options: UpdateOptions
             availableCount++
             logger.warn(
               t('update.updateAvailable', {
-                name: skill.name,
+                name: displayName,
                 from: fromCommit,
                 to: toCommit,
               }),
@@ -256,7 +264,7 @@ export async function runUpdate(skillArgs: string[] = [], options: UpdateOptions
           updatedCount++
           logger.success(
             t('update.updated', {
-              name: skill.name,
+              name: displayName,
               from: fromCommit,
               to: toCommit,
             }),
@@ -265,7 +273,7 @@ export async function runUpdate(skillArgs: string[] = [], options: UpdateOptions
           failedCount++
           logger.error(
             t('update.updateFailed', {
-              name: skill.name,
+              name: displayName,
               error: (error as Error).message,
             }),
           )

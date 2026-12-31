@@ -11,13 +11,19 @@ import inquirer from 'inquirer'
 import { logger } from '../core/logger.js'
 import { ensureConfig } from '../core/config.js'
 import { countSkills } from '../core/scanner.js'
+import { getSkillDisplayName } from '../core/utils.js'
 import { t } from '../core/i18n.js'
 import { autoGitSync } from '../core/git.js'
 
 /**
  * 获取 masterDir 中的 skills 列表
  */
-function getSkillsInMasterDir(masterDir: string): string[] {
+interface MasterSkillItem {
+  folder: string
+  name: string
+}
+
+function getSkillsInMasterDir(masterDir: string): MasterSkillItem[] {
   if (!fs.existsSync(masterDir)) return []
 
   try {
@@ -28,7 +34,10 @@ function getSkillsInMasterDir(masterDir: string): string[] {
         const skillFile = path.join(masterDir, entry.name, 'SKILL.md')
         return fs.existsSync(skillFile)
       })
-      .map((entry) => entry.name)
+      .map((entry) => {
+        const dir = path.join(masterDir, entry.name)
+        return { folder: entry.name, name: getSkillDisplayName(dir) }
+      })
   } catch {
     return []
   }
@@ -62,7 +71,7 @@ export async function runRemove() {
       type: 'checkbox',
       name: 'selected',
       message: t('remove.selectPrompt'),
-      choices: skills.map((name) => ({ name, value: name })),
+      choices: skills.map((skill) => ({ name: skill.name, value: skill.folder })),
       validate: (answer) => {
         if (answer.length === 0) return t('remove.selectAtLeastOne')
         return true
@@ -70,11 +79,13 @@ export async function runRemove() {
     },
   ])
 
+  const displayNameByFolder = new Map(skills.map((s) => [s.folder, s.name]))
+
   // 确认
   logger.newline()
   logger.warn(t('remove.confirmWarning', { count: selected.length }))
-  for (const name of selected) {
-    logger.log(`  - ${name}`)
+  for (const folder of selected) {
+    logger.log(`  - ${displayNameByFolder.get(folder) || folder}`)
   }
 
   const { confirm } = await inquirer.prompt([
@@ -96,14 +107,15 @@ export async function runRemove() {
   let successCount = 0
   let failCount = 0
 
-  for (const name of selected) {
-    const skillPath = path.join(config.masterDir, name)
+  for (const folder of selected) {
+    const skillPath = path.join(config.masterDir, folder)
+    const displayName = displayNameByFolder.get(folder) || folder
     try {
       fs.rmSync(skillPath, { recursive: true, force: true })
-      logger.success(t('remove.deleted', { name }))
+      logger.success(t('remove.deleted', { name: displayName }))
       successCount++
     } catch (error) {
-      logger.error(t('remove.deleteFailed', { name, error: (error as Error).message }))
+      logger.error(t('remove.deleteFailed', { name: displayName, error: (error as Error).message }))
       failCount++
     }
   }

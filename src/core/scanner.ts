@@ -12,6 +12,7 @@ import { glob } from 'glob'
 import { logger } from './logger.js'
 import { t } from './i18n.js'
 import { agentRegistry, resolveGlobalPath } from './path-detect.js'
+import { getSkillDisplayName } from './utils.js'
 
 /**
  * Skill 信息接口
@@ -135,8 +136,8 @@ export async function scanSkills(options: ScanOptions = {}): Promise<SkillInfo[]
 
         seenPaths.add(normalizedPath)
 
-        // 获取 skill 名称
-        const skillName = path.basename(skillDir)
+        // 获取 skill 名称（优先 SKILL.md 的 name 属性，否则使用文件夹名称）
+        const skillName = getSkillDisplayName(skillDir)
 
         // 推断来源应用
         const sourceApp = inferSourceApp(skillDir)
@@ -187,7 +188,7 @@ function inferSourceApp(skillPath: string): string {
  * 复制 skill 到目标目录
  */
 export function copySkill(skillPath: string, targetDir: string, overwrite: boolean = false): CopyResult {
-  const skillName = path.basename(skillPath)
+  const skillName = getSkillDisplayName(skillPath)
   const destPath = path.join(targetDir, skillName)
 
   // 检查目标是否已存在
@@ -283,7 +284,7 @@ export function listSkills(masterDir: string): ListSkillItem[] {
         return fs.existsSync(skillFile)
       })
       .map((entry) => ({
-        name: entry.name,
+        name: getSkillDisplayName(path.join(masterDir, entry.name)),
         path: path.join(masterDir, entry.name),
       }))
   } catch {
