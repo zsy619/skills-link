@@ -99,8 +99,9 @@ export async function runAdd(args: string[], options: AddOptions = {}) {
     }
 
     // 2. 处理与 master 目录中已有 skill 的冲突（一次性询问，不逐个确认）
+    // 技能名称即技能所在文件夹：优先取 SKILL.md 的 name，否则取原文件夹名
     const conflicts = targets.filter((dir) =>
-      fs.existsSync(path.join(masterDir, path.basename(dir))),
+      fs.existsSync(path.join(masterDir, getSkillDisplayName(dir))),
     )
 
     let overwrite = false
@@ -143,24 +144,23 @@ export async function runAdd(args: string[], options: AddOptions = {}) {
     const handledNames = new Set<string>()
 
     for (const dir of targets) {
-      const folderName = path.basename(dir)
-      const displayName = getSkillDisplayName(dir)
+      const name = getSkillDisplayName(dir)
 
       // 仓库内同名 skill 只安装第一个
-      if (handledNames.has(folderName)) {
-        logger.warn(t('add.duplicateSkipped', { name: displayName }))
+      if (handledNames.has(name)) {
+        logger.warn(t('add.duplicateSkipped', { name }))
         skippedCount++
         continue
       }
-      handledNames.add(folderName)
+      handledNames.add(name)
 
-      const destDir = path.join(masterDir, folderName)
+      const destDir = path.join(masterDir, name)
 
       let existingInstalledAt: string | undefined
 
       if (fs.existsSync(destDir)) {
         if (!overwrite) {
-          logger.info(t('add.skipped', { name: displayName }))
+          logger.info(t('add.skipped', { name }))
           skippedCount++
           continue
         }
@@ -171,7 +171,7 @@ export async function runAdd(args: string[], options: AddOptions = {}) {
           fs.rmSync(destDir, { recursive: true, force: true })
         } catch (error) {
           logger.error(
-            t('add.installFailed', { name: displayName, error: (error as Error).message }),
+            t('add.installFailed', { name, error: (error as Error).message }),
           )
           failedCount++
           continue
@@ -179,7 +179,7 @@ export async function runAdd(args: string[], options: AddOptions = {}) {
       }
 
       try {
-        // 复制到 masterDir（使用 copy 避免跨设备问题）
+        // 复制到 masterDir（使用 copy 避免跨设备问题），文件夹名即技能名
         copyDirRecursive(dir, destDir)
 
         // 在 skill 根目录记录来源仓库信息，便于后续 skills-link update
@@ -192,11 +192,11 @@ export async function runAdd(args: string[], options: AddOptions = {}) {
           commit: headCommit || undefined,
         })
 
-        logger.success(t('add.installed', { name: displayName }))
+        logger.success(t('add.installed', { name }))
         installedCount++
       } catch (error) {
         logger.error(
-          t('add.installFailed', { name: displayName, error: (error as Error).message }),
+          t('add.installFailed', { name, error: (error as Error).message }),
         )
         failedCount++
       }

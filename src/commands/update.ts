@@ -216,14 +216,22 @@ export async function runUpdate(skillArgs: string[] = [], options: UpdateOptions
             continue
           }
 
-          // 变更检测：commit 一致或目录内容一致则视为已是最新
+          // 技能名称即技能所在文件夹：若 SKILL.md 中的 name 与当前文件夹不一致，需要重命名目录
+          const nextName = getSkillDisplayName(resolved.dir)
+          const needsRename = nextName !== skill.name
+          const targetDir = needsRename
+            ? path.join(path.dirname(skill.dir), nextName)
+            : skill.dir
+
+          // 变更检测：commit 一致或目录内容一致且无需重命名则视为已是最新
           const sameCommit = Boolean(
             skill.metadata.commit &&
               headCommit &&
               skill.metadata.commit === headCommit,
           )
           const sameContent =
-            sameCommit || directoriesEqual(resolved.dir, skill.dir)
+            !needsRename &&
+            (sameCommit || directoriesEqual(resolved.dir, skill.dir))
 
           if (sameContent) {
             upToDateCount++
@@ -240,7 +248,7 @@ export async function runUpdate(skillArgs: string[] = [], options: UpdateOptions
             availableCount++
             logger.warn(
               t('update.updateAvailable', {
-                name: displayName,
+                name: nextName,
                 from: fromCommit,
                 to: toCommit,
               }),
@@ -248,9 +256,21 @@ export async function runUpdate(skillArgs: string[] = [], options: UpdateOptions
             continue
           }
 
+          // 目标目录已被其他 skill 占用时，避免误删
+          if (needsRename && fs.existsSync(targetDir)) {
+            failedCount++
+            logger.error(
+              t('update.updateFailed', {
+                name: nextName,
+                error: `target directory already exists: ${nextName}`,
+              }),
+            )
+            continue
+          }
+
           // 覆盖安装，保留 installedAt 等信息
           fs.rmSync(skill.dir, { recursive: true, force: true })
-          copyDirRecursive(resolved.dir, skill.dir)
+          copyDirRecursive(resolved.dir, targetDir)
 
           const now = new Date().toISOString()
           const nextMeta: SkillMetadata = {
@@ -259,12 +279,16 @@ export async function runUpdate(skillArgs: string[] = [], options: UpdateOptions
             updatedAt: now,
             commit: headCommit || skill.metadata.commit,
           }
-          writeSkillMetadata(skill.dir, nextMeta)
+          writeSkillMetadata(targetDir, nextMeta)
+
+          // 同步本地引用，供后续日志/汇总使用
+          skill.dir = targetDir
+          skill.name = nextName
 
           updatedCount++
           logger.success(
             t('update.updated', {
-              name: displayName,
+              name: nextName,
               from: fromCommit,
               to: toCommit,
             }),
