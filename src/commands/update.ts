@@ -27,7 +27,7 @@ import {
 } from '../core/skill-meta.js'
 import { findSkillDirs, copyDirRecursive } from './add.js'
 import { t } from '../core/i18n.js'
-import { getSkillDisplayName } from '../core/utils.js'
+import { getSkillDisplayName, hasSkillMd } from '../core/utils.js'
 
 export interface UpdateOptions {
   all?: boolean    // 更新全部已记录来源的 skill
@@ -61,12 +61,16 @@ export function resolveRemoteSkillDir(
   recordedPath: string,
   repoSkillDirs?: string[],
 ): { dir: string; relativePath: string } | null {
-  if (recordedPath && recordedPath !== '.') {
+  if (recordedPath === '.') {
+    if (hasSkillMd(repoRoot)) {
+      return { dir: repoRoot, relativePath: '.' }
+    }
+  } else if (recordedPath) {
     const candidate = path.join(repoRoot, recordedPath)
     if (
       fs.existsSync(candidate) &&
       fs.statSync(candidate).isDirectory() &&
-      fs.existsSync(path.join(candidate, 'SKILL.md'))
+      hasSkillMd(candidate)
     ) {
       return {
         dir: candidate,
@@ -80,7 +84,7 @@ export function resolveRemoteSkillDir(
     .filter(
       (dir) =>
         path.basename(dir) === skillName ||
-        getSkillDisplayName(dir) === skillName,
+        getSkillDisplayName(dir, dir === repoRoot ? skillName : undefined) === skillName,
     )
     .sort((a, b) => a.length - b.length)[0]
 
@@ -217,7 +221,10 @@ export async function runUpdate(skillArgs: string[] = [], options: UpdateOptions
           }
 
           // 技能名称即技能所在文件夹：若 SKILL.md 中的 name 与当前文件夹不一致，需要重命名目录
-          const nextName = getSkillDisplayName(resolved.dir)
+          const nextName = getSkillDisplayName(
+            resolved.dir,
+            resolved.relativePath === '.' ? skill.name : undefined,
+          )
           const needsRename = nextName !== skill.name
           const targetDir = needsRename
             ? path.join(path.dirname(skill.dir), nextName)

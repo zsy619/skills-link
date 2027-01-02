@@ -11,7 +11,7 @@ import inquirer from 'inquirer'
 import { logger } from '../core/logger.js'
 import { ensureConfig } from '../core/config.js'
 import { countSkills } from '../core/scanner.js'
-import { getSkillDisplayName } from '../core/utils.js'
+import { getSkillDisplayName, hasSkillMd } from '../core/utils.js'
 import { t } from '../core/i18n.js'
 import { autoGitSync } from '../core/git.js'
 
@@ -31,8 +31,7 @@ function getSkillsInMasterDir(masterDir: string): MasterSkillItem[] {
       .readdirSync(masterDir, { withFileTypes: true })
       .filter((entry) => {
         if (!entry.isDirectory()) return false
-        const skillFile = path.join(masterDir, entry.name, 'SKILL.md')
-        return fs.existsSync(skillFile)
+        return hasSkillMd(path.join(masterDir, entry.name))
       })
       .map((entry) => {
         const dir = path.join(masterDir, entry.name)

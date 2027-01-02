@@ -30,10 +30,9 @@ export function extractFrontmatter(content: string): string | null {
 }
 
 /**
- * 读取 SKILL.md frontmatter 中的 name 属性
- * 文件不存在、无 frontmatter、解析失败或 name 为空时返回 null
+ * 查找目录下的 SKILL.md 文件（文件名不区分大小写）
  */
-export function readSkillFrontmatterName(skillDir: string): string | null {
+export function findSkillMdFile(skillDir: string): string | null {
   try {
     if (!fs.existsSync(skillDir)) return null
 
@@ -41,9 +40,29 @@ export function readSkillFrontmatterName(skillDir: string): string | null {
     const skillEntry = entries.find(
       (entry) => entry.isFile() && entry.name.toLowerCase() === 'skill.md',
     )
-    if (!skillEntry) return null
+    return skillEntry ? path.join(skillDir, skillEntry.name) : null
+  } catch {
+    return null
+  }
+}
 
-    const content = fs.readFileSync(path.join(skillDir, skillEntry.name), 'utf-8')
+/**
+ * 目录是否包含 SKILL.md 文件（不区分大小写）
+ */
+export function hasSkillMd(skillDir: string): boolean {
+  return findSkillMdFile(skillDir) !== null
+}
+
+/**
+ * 读取 SKILL.md frontmatter 中的 name 属性
+ * 文件不存在、无 frontmatter、解析失败或 name 为空时返回 null
+ */
+export function readSkillFrontmatterName(skillDir: string): string | null {
+  try {
+    const skillFile = findSkillMdFile(skillDir)
+    if (!skillFile) return null
+
+    const content = fs.readFileSync(skillFile, 'utf-8')
     const frontmatter = extractFrontmatter(content)
     if (!frontmatter) return null
 
@@ -63,9 +82,10 @@ export function readSkillFrontmatterName(skillDir: string): string | null {
 
 /**
  * 获取展示用 skill 名称：优先 SKILL.md 的 name 属性，否则使用文件夹名称
+ * fallbackName 用于根目录即 skill 的仓库（临时目录名不可读时回退为仓库名）
  */
-export function getSkillDisplayName(skillDir: string): string {
-  return readSkillFrontmatterName(skillDir) || path.basename(skillDir)
+export function getSkillDisplayName(skillDir: string, fallbackName?: string): string {
+  return readSkillFrontmatterName(skillDir) || fallbackName || path.basename(skillDir)
 }
 
 /**
@@ -73,8 +93,8 @@ export function getSkillDisplayName(skillDir: string): string {
  */
 export function getSkillModTime(skillPath: string): Date {
   try {
-    const skillFile = path.join(skillPath, 'SKILL.md')
-    if (fs.existsSync(skillFile)) {
+    const skillFile = findSkillMdFile(skillPath)
+    if (skillFile) {
       const stats = fs.statSync(skillFile)
       return stats.mtime
     }
@@ -110,6 +130,8 @@ export function groupAndDedupSkills(skills: SkillInfo[]): SkillInfo[] {
 
 export default {
   extractFrontmatter,
+  findSkillMdFile,
+  hasSkillMd,
   readSkillFrontmatterName,
   getSkillDisplayName,
   getSkillModTime,

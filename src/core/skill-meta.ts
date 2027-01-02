@@ -7,6 +7,7 @@
 
 import fs from 'fs'
 import path from 'path'
+import { hasSkillMd } from './utils.js'
 
 export const SKILL_META_FILENAME = '.skills-link.json'
 
@@ -85,7 +86,7 @@ export function listTrackedSkills(masterDir: string): InstalledSkill[] {
       if (!entry.isDirectory()) continue
 
       const dir = path.join(masterDir, entry.name)
-      if (!fs.existsSync(path.join(dir, 'SKILL.md'))) continue
+      if (!hasSkillMd(dir)) continue
 
       const metadata = readSkillMetadata(dir)
       if (!metadata) continue

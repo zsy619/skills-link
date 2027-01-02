@@ -72,4 +72,13 @@ describe('resolveRemoteSkillDir', () => {
     createSkillAt('skills/beta')
     expect(resolveRemoteSkillDir(repoRoot, 'alpha', 'skills/alpha', [])).toBeNull()
   })
+
+  it('should resolve root-level skill with recorded path dot', () => {
+    fs.writeFileSync(path.join(repoRoot, 'SKILL.md'), '---\nname: better-taste\n---\n')
+    const result = resolveRemoteSkillDir(repoRoot, 'better-taste', '.')
+
+    expect(result).not.toBeNull()
+    expect(result!.dir).toBe(repoRoot)
+    expect(result!.relativePath).toBe('.')
+  })
 })

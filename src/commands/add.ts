@@ -20,7 +20,7 @@ import { logger } from '../core/logger.js'
 import { readConfig } from '../core/config.js'
 import { t } from '../core/i18n.js'
 import { readSkillMetadata, writeSkillMetadata } from '../core/skill-meta.js'
-import { getSkillDisplayName } from '../core/utils.js'
+import { getSkillDisplayName, hasSkillMd } from '../core/utils.js'
 
 export interface AddOptions {
   skill?: string | string[]  // 指定要安装的 skill 名称（可重复传入或用逗号分隔）
@@ -77,7 +77,7 @@ export async function runAdd(args: string[], options: AddOptions = {}) {
       headCommit = null
     }
 
-    // 查找 SKILL.md 文件
+    // 查找 SKILL.md 文件（支持仓库根目录本身就是 skill 的情况）
     const skillDirs = await findSkillDirs(tempDir)
 
     if (skillDirs.length === 0) {
@@ -85,8 +85,13 @@ export async function runAdd(args: string[], options: AddOptions = {}) {
       return
     }
 
+    // 根目录即 skill 的仓库回退名为仓库名，而不是临时目录名
+    const repoName = getRepoName(repoUrl)
+    const skillNameOf = (dir: string): string =>
+      getSkillDisplayName(dir, dir === tempDir ? repoName : undefined)
+
     // 1. 确定要安装的 skill
-    const targets = await resolveTargets(skillDirs, tempDir, options)
+    const targets = await resolveTargets(skillDirs, tempDir, options, repoName)
 
     // null 表示解析失败（已输出错误信息）
     if (targets === null) {
@@ -101,7 +106,7 @@ export async function runAdd(args: string[], options: AddOptions = {}) {
     // 2. 处理与 master 目录中已有 skill 的冲突（一次性询问，不逐个确认）
     // 技能名称即技能所在文件夹：优先取 SKILL.md 的 name，否则取原文件夹名
     const conflicts = targets.filter((dir) =>
-      fs.existsSync(path.join(masterDir, getSkillDisplayName(dir))),
+      fs.existsSync(path.join(masterDir, skillNameOf(dir))),
     )
 
     let overwrite = false
@@ -109,7 +114,7 @@ export async function runAdd(args: string[], options: AddOptions = {}) {
       logger.newline()
       logger.warn(t('add.conflictsFound', { count: conflicts.length }))
       for (const dir of conflicts) {
-        logger.log(`  - ${getSkillDisplayName(dir)}`)
+        logger.log(`  - ${skillNameOf(dir)}`)
       }
 
       const { action } = await inquirer.prompt([
@@ -144,7 +149,7 @@ export async function runAdd(args: string[], options: AddOptions = {}) {
     const handledNames = new Set<string>()
 
     for (const dir of targets) {
-      const name = getSkillDisplayName(dir)
+      const name = skillNameOf(dir)
 
       // 仓库内同名 skill 只安装第一个
       if (handledNames.has(name)) {
@@ -237,7 +242,10 @@ async function resolveTargets(
   skillDirs: string[],
   repoRoot: string,
   options: AddOptions,
+  fallbackName?: string,
 ): Promise<string[] | null> {
+  const skillNameOf = (dir: string): string =>
+    getSkillDisplayName(dir, dir === repoRoot ? fallbackName : undefined)
   const requested = normalizeSkillNames(options.skill)
 
   if (requested.length > 0) {
@@ -246,7 +254,7 @@ async function resolveTargets(
 
     for (const name of requested) {
       const matches = skillDirs.filter(
-        (dir) => getSkillDisplayName(dir) === name || path.basename(dir) === name,
+        (dir) => skillNameOf(dir) === name || path.basename(dir) === name,
       )
 
       if (matches.length === 0) {
@@ -270,7 +278,7 @@ async function resolveTargets(
       logger.error(t('add.skillNotFound', { name: missing.join(', ') }))
       logger.log(t('add.availableSkills'))
       for (const dir of skillDirs) {
-        logger.log(`  - ${getSkillDisplayName(dir)}`)
+        logger.log(`  - ${skillNameOf(dir)}`)
       }
       return null
     }
@@ -285,7 +293,7 @@ async function resolveTargets(
   // 多选：同名 skill 附带相对路径以便区分
   const nameCount = new Map<string, number>()
   for (const dir of skillDirs) {
-    const name = getSkillDisplayName(dir)
+    const name = skillNameOf(dir)
     nameCount.set(name, (nameCount.get(name) || 0) + 1)
   }
 
@@ -298,10 +306,10 @@ async function resolveTargets(
       message: t('add.selectSkills'),
       pageSize: 15,
       choices: skillDirs.map((dir) => {
-        const name = getSkillDisplayName(dir)
+        const name = skillNameOf(dir)
         const duplicated = (nameCount.get(name) || 0) > 1
         const label = duplicated
-          ? `${name} (${path.relative(repoRoot, dir)})`
+          ? `${name} (${path.relative(repoRoot, dir) || '.'})`
           : name
         return { name: label, value: dir }
       }),
@@ -382,9 +390,22 @@ export function copyDirRecursive(src: string, dest: string): void {
 }
 
 /**
- * 递归查找包含 SKILL.md 的目录
+ * 从 GitHub 仓库 URL 推导仓库名（用于根目录即 skill 的仓库作为回退名称）
+ */
+export function getRepoName(repoUrl: string): string {
+  const cleaned = repoUrl.replace(/\.git$/, '').replace(/\/+$/, '')
+  const segment = cleaned.split('/').filter(Boolean).pop() || ''
+  return segment || 'skill'
+}
+
+/**
+ * 递归查找包含 SKILL.md 的目录（支持仓库根目录本身就是 skill 的情况）
  */
 export async function findSkillDirs(dir: string): Promise<string[]> {
+  if (hasSkillMd(dir)) {
+    return [dir]
+  }
+
   const results: string[] = []
   const entries = fs.readdirSync(dir, { withFileTypes: true })
 
@@ -396,15 +417,9 @@ export async function findSkillDirs(dir: string): Promise<string[]> {
         continue
       }
 
-      // 检查是否包含 SKILL.md
-      const skillFile = path.join(fullPath, 'SKILL.md')
-      if (fs.existsSync(skillFile)) {
-        results.push(fullPath)
-      } else {
-        // 递归搜索子目录
-        const subDirs = await findSkillDirs(fullPath)
-        results.push(...subDirs)
-      }
+      // 递归搜索子目录（子目录包含 SKILL.md 时会直接返回该子目录）
+      const subDirs = await findSkillDirs(fullPath)
+      results.push(...subDirs)
     }
   }
 

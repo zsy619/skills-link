@@ -12,7 +12,7 @@ import { glob } from 'glob'
 import { logger } from './logger.js'
 import { t } from './i18n.js'
 import { agentRegistry, resolveGlobalPath } from './path-detect.js'
-import { getSkillDisplayName } from './utils.js'
+import { getSkillDisplayName, hasSkillMd } from './utils.js'
 
 /**
  * Skill 信息接口
@@ -259,8 +259,7 @@ export function countSkills(masterDir: string): number {
     const entries = fs.readdirSync(masterDir, { withFileTypes: true })
     return entries.filter((entry) => {
       if (!entry.isDirectory()) return false
-      const skillFile = path.join(masterDir, entry.name, 'SKILL.md')
-      return fs.existsSync(skillFile)
+      return hasSkillMd(path.join(masterDir, entry.name))
     }).length
   } catch {
     return 0
@@ -280,8 +279,7 @@ export function listSkills(masterDir: string): ListSkillItem[] {
     return entries
       .filter((entry) => {
         if (!entry.isDirectory()) return false
-        const skillFile = path.join(masterDir, entry.name, 'SKILL.md')
-        return fs.existsSync(skillFile)
+        return hasSkillMd(path.join(masterDir, entry.name))
       })
       .map((entry) => ({
         name: getSkillDisplayName(path.join(masterDir, entry.name)),
